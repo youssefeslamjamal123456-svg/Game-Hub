@@ -1,0 +1,6 @@
+{
+  "name": "لمة ألعاب",
+  "description": "مجموعة ألعاب جماعية وعائلية عربية: بنك الحظ المطور بالاستراحة والجراج، لودو، سلم وثعبان، إكس أو، أربعة في صف، والنقاط والمربعات.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
