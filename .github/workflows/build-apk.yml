@@ -36,13 +36,73 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept SDK licenses & install API 36.1
+      - name: Set up Android SDK & install API 36.1
+        shell: bash
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager --install "platform-tools" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0"
+          set -euo pipefail
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "❌ Android SDK root not found at $SDK_ROOT"
+            exit 1
+          fi
+
+          SDKMANAGER=""
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "❌ sdkmanager not found under $SDK_ROOT/cmdline-tools"
+            ls -la "$SDK_ROOT" || true
+            exit 1
+          fi
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+          echo "Using SDK_ROOT=$SDK_ROOT"
+          echo "Using sdkmanager=$SDKMANAGER"
+
+          run_sdkmanager_yes() {
+            local status=0
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$@"
+            status="${PIPESTATUS[1]:-1}"
+            set -o pipefail
+            return "$status"
+          }
+
+          install_pkg() {
+            local pkg="$1"
+            for attempt in 1 2 3; do
+              echo "Installing $pkg (attempt $attempt/3)..."
+              if run_sdkmanager_yes --install "$pkg"; then
+                echo "✅ Installed $pkg"
+                return 0
+              fi
+              sleep 5
+            done
+            echo "⚠️ Could not pre-install $pkg via sdkmanager; Gradle will resolve it if needed."
+            return 0
+          }
+
+          mkdir -p "$SDK_ROOT/licenses"
+          run_sdkmanager_yes --licenses > /dev/null || echo "⚠️ sdkmanager --licenses exited non-zero; continuing..."
+
+          install_pkg "platform-tools"
+          install_pkg "build-tools;36.0.0"
+          install_pkg "platforms;android-36"
+          install_pkg "platforms;android-36.1"
+
+          echo "Installed platforms:"
+          ls -1 "$SDK_ROOT/platforms" 2>/dev/null || true
+          echo "Installed build-tools:"
+          ls -1 "$SDK_ROOT/build-tools" 2>/dev/null || true
 
       - name: Prepare debug keystore
         shell: bash
