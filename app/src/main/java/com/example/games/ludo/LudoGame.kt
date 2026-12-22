@@ -1,5 +1,6 @@
 package com.example.games.ludo
 
+import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -14,30 +15,31 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -55,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -73,10 +76,15 @@ import com.example.model.GameType
 import com.example.model.LudoBoardSkin
 import com.example.model.LudoPieceStyle
 import com.example.model.PlayerSeat
+import com.example.ui.components.ArcadeButtonPalette
+import com.example.ui.components.ArcadeLabelButton
 import com.example.ui.components.CartoonAvatar
 import com.example.ui.components.DiceMascotControlBar
 import com.example.ui.components.GameTopBar
+import com.example.ui.components.LockScreenOrientation
 import com.example.ui.components.VictoryOverlay
+import com.example.ui.components.findActivity
+import com.example.ui.components.toggleLandscapePortrait
 import com.example.ui.theme.LalezarFamily
 import com.example.ui.theme.PlayerColors
 import com.example.ui.theme.WarmGold
@@ -455,6 +463,7 @@ fun LudoScreen(
     viewModel: LudoViewModel = viewModel()
 ) {
     BackHandler(onBack = onBack)
+    LockScreenOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
 
     LaunchedEffect(seats, difficulty) {
         viewModel.startNewGame(seats, difficulty, onWinRecorded)
@@ -462,98 +471,179 @@ fun LudoScreen(
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
+    val activity = LocalContext.current.findActivity()
     var showSkinsSheet by remember { mutableStateOf(false) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+    val progressPills: @Composable (Modifier) -> Unit = { mod ->
+        val maxFinished = state.seats.indices.maxOfOrNull { idx ->
+            state.pieces.getOrNull(idx)?.count { it == 56 } ?: 0
+        } ?: 0
+        Row(
+            modifier = mod,
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)
         ) {
-            GameTopBar(
-                title = GameType.LUDO.titleAr,
-                rulesText = GameType.LUDO.rulesAr,
-                isMuted = isMuted,
-                onToggleMute = onToggleMute,
-                onBack = onBack
-            )
-
-            // Quick status + Skins button for Ludo
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    onClick = { showSkinsSheet = true },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("ludo_skins_button")
+            state.seats.forEachIndexed { idx, seat ->
+                val finished = state.pieces.getOrNull(idx)?.count { it == 56 } ?: 0
+                val isActive = idx == state.currentTurn
+                val isLeader = finished > 0 && finished == maxFinished
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isActive) seat.color.copy(alpha = 0.28f)
+                    else MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                    border = if (isActive) {
+                        androidx.compose.foundation.BorderStroke(2.dp, WarmGold)
+                    } else null
                 ) {
-                    Icon(Icons.Default.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("سكنات اللودو والنرد")
-                }
-
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)
-                ) {
-                    state.seats.forEachIndexed { idx, seat ->
-                        val finished = state.pieces.getOrNull(idx)?.count { it == 56 } ?: 0
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (idx == state.currentTurn) seat.color.copy(alpha = 0.25f)
-                            else MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
-                            border = if (idx == state.currentTurn) {
-                                androidx.compose.foundation.BorderStroke(1.5.dp, seat.color)
-                            } else null
-                        ) {
-                            Text(
-                                text = "$finished/4",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                color = seat.color,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
+                    Text(
+                        text = (if (isActive) "◀ " else "") + (if (isLeader) "👑" else "") + "$finished/4",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = seat.color,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
                 }
             }
+        }
+    }
 
-            Box(
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isLandscape = maxWidth > maxHeight
+
+        if (isLandscape) {
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                LudoBoardView(
-                    state = state,
-                    boardSkin = boardSkin,
-                    pieceStyle = pieceStyle,
-                    onPieceClick = { pieceId ->
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        viewModel.selectPiece(pieceId)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    LudoBoardView(
+                        state = state,
+                        boardSkin = boardSkin,
+                        pieceStyle = pieceStyle,
+                        onPieceClick = { pieceId ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.selectPiece(pieceId)
+                        }
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 240.dp, max = 300.dp)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GameTopBar(
+                            title = GameType.LUDO.titleAr,
+                            rulesText = GameType.LUDO.rulesAr,
+                            isMuted = isMuted,
+                            onToggleMute = onToggleMute,
+                            onBack = onBack,
+                            onToggleOrientation = { activity?.toggleLandscapePortrait(true) },
+                            compact = true
+                        )
+                        ArcadeLabelButton(
+                            text = "سكنات اللودو والنرد",
+                            icon = Icons.Default.Palette,
+                            onClick = { showSkinsSheet = true },
+                            palette = ArcadeButtonPalette.PINK,
+                            fontSize = 15.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ludo_skins_button")
+                        )
+                        progressPills(Modifier.fillMaxWidth())
+                    }
+                    DiceMascotControlBar(
+                        message = state.message,
+                        activeSeat = state.seats.getOrNull(state.currentTurn),
+                        diceValues = listOf(state.diceValue),
+                        diceSkin = diceSkin,
+                        isRolling = state.isRolling,
+                        stacked = true,
+                        canRoll = state.awaitingRoll &&
+                            state.seats.getOrNull(state.currentTurn)?.isCpu == false &&
+                            state.movablePieceIds.isEmpty(),
+                        onRoll = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.rollDice()
+                        }
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GameTopBar(
+                    title = GameType.LUDO.titleAr,
+                    rulesText = GameType.LUDO.rulesAr,
+                    isMuted = isMuted,
+                    onToggleMute = onToggleMute,
+                    onBack = onBack,
+                    onToggleOrientation = { activity?.toggleLandscapePortrait(false) }
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ArcadeLabelButton(
+                        text = "سكنات اللودو",
+                        icon = Icons.Default.Palette,
+                        onClick = { showSkinsSheet = true },
+                        palette = ArcadeButtonPalette.PINK,
+                        fontSize = 14.sp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("ludo_skins_button")
+                    )
+                    progressPills(Modifier.weight(1f))
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    LudoBoardView(
+                        state = state,
+                        boardSkin = boardSkin,
+                        pieceStyle = pieceStyle,
+                        onPieceClick = { pieceId ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.selectPiece(pieceId)
+                        }
+                    )
+                }
+
+                DiceMascotControlBar(
+                    message = state.message,
+                    activeSeat = state.seats.getOrNull(state.currentTurn),
+                    diceValues = listOf(state.diceValue),
+                    diceSkin = diceSkin,
+                    isRolling = state.isRolling,
+                    canRoll = state.awaitingRoll &&
+                        state.seats.getOrNull(state.currentTurn)?.isCpu == false &&
+                        state.movablePieceIds.isEmpty(),
+                    onRoll = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.rollDice()
                     }
                 )
             }
-
-            DiceMascotControlBar(
-                message = state.message,
-                activeSeat = state.seats.getOrNull(state.currentTurn),
-                diceValues = listOf(state.diceValue),
-                diceSkin = diceSkin,
-                isRolling = state.isRolling,
-                canRoll = state.awaitingRoll &&
-                    state.seats.getOrNull(state.currentTurn)?.isCpu == false &&
-                    state.movablePieceIds.isEmpty(),
-                onRoll = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    viewModel.rollDice()
-                }
-            )
         }
 
         if (showSkinsSheet) {
@@ -561,11 +651,15 @@ fun LudoScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("سكن لوحة اللودو", fontFamily = LalezarFamily, fontSize = 22.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         LudoBoardSkin.entries.forEach { skin ->
                             FilterChip(
                                 selected = skin == boardSkin,
@@ -576,7 +670,10 @@ fun LudoScreen(
                     }
 
                     Text("شكل القطع والشخصيات", fontFamily = LalezarFamily, fontSize = 22.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         LudoPieceStyle.entries.forEach { st ->
                             FilterChip(
                                 selected = st == pieceStyle,
@@ -587,7 +684,10 @@ fun LudoScreen(
                     }
 
                     Text("سكن النرد", fontFamily = LalezarFamily, fontSize = 22.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         DiceSkin.entries.forEach { ds ->
                             FilterChip(
                                 selected = ds == diceSkin,
@@ -596,6 +696,14 @@ fun LudoScreen(
                             )
                         }
                     }
+                    ArcadeLabelButton(
+                        text = "تم وحفظ السكن",
+                        emoji = "✅",
+                        onClick = { showSkinsSheet = false },
+                        palette = ArcadeButtonPalette.EMERALD,
+                        fontSize = 17.sp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Spacer(Modifier.size(16.dp))
                 }
             }
@@ -644,15 +752,26 @@ private fun LudoBoardView(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val c = size.width / 15f
 
+                val activeCornerIdx = state.cornerIndices.getOrNull(state.currentTurn)
                 // 4 Corner Yards
                 LUDO_CORNERS.forEachIndexed { cornerIdx, corner ->
                     val col = PlayerColors[cornerIdx]
                     val activeCorner = cornerIdx in state.cornerIndices
+                    val isCurrentTurnCorner = cornerIdx == activeCornerIdx
                     drawRect(
                         color = col.copy(alpha = if (activeCorner) 1f else 0.35f),
                         topLeft = Offset(corner.yardOriginCol * c, corner.yardOriginRow * c),
                         size = Size(6f * c, 6f * c)
                     )
+                    if (isCurrentTurnCorner) {
+                        val pulseAlpha = 0.55f + 0.45f * ((pulse - 1f) / 0.24f).coerceIn(0f, 1f)
+                        drawRect(
+                            color = WarmGold.copy(alpha = pulseAlpha),
+                            topLeft = Offset(corner.yardOriginCol * c + 3f, corner.yardOriginRow * c + 3f),
+                            size = Size(6f * c - 6f, 6f * c - 6f),
+                            style = Stroke(width = 7f)
+                        )
+                    }
                     drawRoundRect(
                         color = boardSkin.boardBg,
                         topLeft = Offset((corner.yardOriginCol + 0.9f) * c, (corner.yardOriginRow + 0.9f) * c),
@@ -727,6 +846,28 @@ private fun LudoBoardView(
                         close()
                     }
                     drawPath(tri, col)
+                }
+            }
+
+            // Centered Golden Crown over Finish Triangle
+            Box(
+                modifier = Modifier
+                    .offset(x = cell * 6.75f, y = cell * 6.75f)
+                    .size(cell * 1.5f),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(cell * 1.15f)
+                        .clip(CircleShape)
+                        .background(Color(0x992E1065))
+                        .border(1.5.dp, WarmGold, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "👑",
+                        fontSize = (cell.value * 0.62f).coerceIn(10f, 20f).sp
+                    )
                 }
             }
 

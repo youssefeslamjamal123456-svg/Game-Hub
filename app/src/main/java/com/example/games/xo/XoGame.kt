@@ -1,6 +1,9 @@
 package com.example.games.xo
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -8,14 +11,21 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -27,15 +37,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,9 +60,13 @@ import com.example.audio.SoundEngine
 import com.example.model.Difficulty
 import com.example.model.GameType
 import com.example.model.PlayerSeat
+import com.example.ui.components.ArcadeButtonPalette
+import com.example.ui.components.ArcadeLabelButton
 import com.example.ui.components.CartoonAvatar
 import com.example.ui.components.GameTopBar
 import com.example.ui.components.VictoryOverlay
+import com.example.ui.components.findActivity
+import com.example.ui.components.toggleLandscapePortrait
 import com.example.ui.theme.ElectricTeal
 import com.example.ui.theme.NeonMagenta
 import com.example.ui.theme.WarmGold
@@ -78,7 +95,9 @@ data class XoUiState(
     val winLine: List<Int>? = null,
     val roundWinner: Int? = null,
     val isDraw: Boolean = false,
-    val roundNumber: Int = 0
+    val roundNumber: Int = 0,
+    val lastWinner: Int? = null,
+    val winStreak: Int = 0
 )
 
 class XoViewModel : ViewModel() {
@@ -119,6 +138,17 @@ class XoViewModel : ViewModel() {
         val seat = s.seats.getOrNull(s.currentTurn) ?: return
         if (seat.isCpu) return
         applyMove(gameToken, index)
+    }
+
+    fun resetScores() {
+        gameToken++
+        _uiState.update {
+            XoUiState(
+                seats = it.seats,
+                isInfinityMode = it.isInfinityMode
+            )
+        }
+        scheduleCpuIfNeeded(gameToken)
     }
 
     fun nextRound() {
@@ -178,6 +208,7 @@ class XoViewModel : ViewModel() {
             if (s.currentTurn == 0 || !s.seats[s.currentTurn].isCpu) {
                 onWinRecorded?.invoke()
             }
+            val nextStreak = if (s.lastWinner == s.currentTurn) s.winStreak + 1 else 1
             _uiState.update {
                 it.copy(
                     board = newBoard,
@@ -185,7 +216,9 @@ class XoViewModel : ViewModel() {
                     oQueue = newOQueue,
                     scores = scores,
                     winLine = wl,
-                    roundWinner = s.currentTurn
+                    roundWinner = s.currentTurn,
+                    lastWinner = s.currentTurn,
+                    winStreak = nextStreak
                 )
             }
             return
@@ -201,7 +234,9 @@ class XoViewModel : ViewModel() {
                     xQueue = newXQueue,
                     oQueue = newOQueue,
                     scores = scores,
-                    isDraw = true
+                    isDraw = true,
+                    lastWinner = null,
+                    winStreak = 0
                 )
             }
             return
@@ -311,80 +346,124 @@ fun XoScreen(
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
+    val activity = LocalContext.current.findActivity()
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            GameTopBar(
-                title = GameType.XO.titleAr,
-                rulesText = GameType.XO.rulesAr,
-                isMuted = isMuted,
-                onToggleMute = onToggleMute,
-                onBack = onBack
-            )
-
-            // Mode switcher: Classic vs Infinity XO
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = !state.isInfinityMode,
+    val modeButtons: @Composable (Boolean) -> Unit = { stacked ->
+        if (stacked) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ArcadeLabelButton(
+                    text = "كلاسيك 3×3",
                     onClick = { viewModel.setInfinityMode(false) },
-                    label = { Text("كلاسيك 3×3") }
+                    palette = if (!state.isInfinityMode) ArcadeButtonPalette.PURPLE else ArcadeButtonPalette.SLATE,
+                    fontSize = 15.sp,
+                    modifier = Modifier.fillMaxWidth()
                 )
-                FilterChip(
-                    selected = state.isInfinityMode,
+                ArcadeLabelButton(
+                    text = "وضع اللانهاية",
+                    emoji = "♾️",
                     onClick = { viewModel.setInfinityMode(true) },
-                    label = { Text("وضع اللانهاية ♾️") }
+                    palette = if (state.isInfinityMode) ArcadeButtonPalette.CYAN else ArcadeButtonPalette.SLATE,
+                    fontSize = 15.sp,
+                    modifier = Modifier.fillMaxWidth()
                 )
-            }
-
-            // Scoreboard
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
-            ) {
-                Row(
+                ArcadeLabelButton(
+                    text = "تصفير النتيجة",
+                    icon = Icons.Default.Refresh,
+                    onClick = { viewModel.resetScores() },
+                    palette = ArcadeButtonPalette.CORAL,
+                    fontSize = 14.sp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val p0 = state.seats.getOrNull(0)
-                    val p1 = state.seats.getOrNull(1)
-                    if (p0 != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            CartoonAvatar(p0.avatar, p0.color, size = 28.dp, isActive = state.currentTurn == 0)
-                            Text("${p0.name} (X): ${state.scores[0]}", fontWeight = FontWeight.Bold, color = NeonMagenta)
-                        }
+                        .testTag("xo_reset_scores_button")
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ArcadeLabelButton(
+                    text = "كلاسيك",
+                    onClick = { viewModel.setInfinityMode(false) },
+                    palette = if (!state.isInfinityMode) ArcadeButtonPalette.PURPLE else ArcadeButtonPalette.SLATE,
+                    fontSize = 14.sp,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f)
+                )
+                ArcadeLabelButton(
+                    text = "لانهاية",
+                    emoji = "♾️",
+                    onClick = { viewModel.setInfinityMode(true) },
+                    palette = if (state.isInfinityMode) ArcadeButtonPalette.CYAN else ArcadeButtonPalette.SLATE,
+                    fontSize = 14.sp,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f)
+                )
+                ArcadeLabelButton(
+                    text = "تصفير",
+                    icon = Icons.Default.Refresh,
+                    onClick = { viewModel.resetScores() },
+                    palette = ArcadeButtonPalette.CORAL,
+                    fontSize = 14.sp,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("xo_reset_scores_button")
+                )
+            }
+        }
+    }
+
+    val scoreboard: @Composable () -> Unit = {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val p0 = state.seats.getOrNull(0)
+                val p1 = state.seats.getOrNull(1)
+                if (p0 != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        CartoonAvatar(p0.avatar, p0.color, size = 26.dp, isActive = state.currentTurn == 0)
+                        Text("${state.scores[0]}", fontWeight = FontWeight.Bold, color = NeonMagenta, fontSize = 16.sp)
                     }
-                    Text("تعادل: ${state.scores[2]}", style = MaterialTheme.typography.bodyMedium)
-                    if (p1 != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("${p1.name} (O): ${state.scores[1]}", fontWeight = FontWeight.Bold, color = ElectricTeal)
-                            CartoonAvatar(p1.avatar, p1.color, size = 28.dp, isActive = state.currentTurn == 1)
-                        }
+                }
+                Text(
+                    text = if (state.winStreak >= 2) "🔥 ×${state.winStreak}" else "تعادل: ${state.scores[2]}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (state.winStreak >= 2) FontWeight.Bold else FontWeight.Normal,
+                    color = if (state.winStreak >= 2) WarmGold else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (p1 != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("${state.scores[1]}", fontWeight = FontWeight.Bold, color = ElectricTeal, fontSize = 16.sp)
+                        CartoonAvatar(p1.avatar, p1.color, size = 26.dp, isActive = state.currentTurn == 1)
                     }
                 }
             }
+        }
+    }
 
-            // 3x3 Board
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isLandscape = maxWidth > maxHeight
+        val activeSeat = state.seats.getOrNull(state.currentTurn)
+
+        val boardBox: @Composable () -> Unit = {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center
+                        .aspectRatio(1f)
+                        .fillMaxSize()
                 ) {
                     Column(
-                        modifier = Modifier
-                            .aspectRatio(1f)
-                            .fillMaxSize(),
+                        modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         for (r in 0..2) {
@@ -402,6 +481,14 @@ fun XoScreen(
                                         (mark == "X" && state.xQueue.size >= 3 && state.xQueue.first() == idx && state.currentTurn == 0) ||
                                             (mark == "O" && state.oQueue.size >= 3 && state.oQueue.first() == idx && state.currentTurn == 1)
                                         )
+                                    val markScale by animateFloatAsState(
+                                        targetValue = if (mark.isNotEmpty()) 1f else 0.1f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                            stiffness = Spring.StiffnessMedium
+                                        ),
+                                        label = "xo_scale_$idx"
+                                    )
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
@@ -414,7 +501,8 @@ fun XoScreen(
                                             .border(
                                                 BorderStroke(
                                                     2.dp,
-                                                    if (isWinningCell) WarmGold else MaterialTheme.colorScheme.outline
+                                                    if (isWinningCell) WarmGold
+                                                    else Color(0xFF9333EA).copy(alpha = 0.45f)
                                                 ),
                                                 RoundedCornerShape(18.dp)
                                             )
@@ -429,6 +517,7 @@ fun XoScreen(
                                             Canvas(
                                                 modifier = Modifier
                                                     .fillMaxSize(0.62f)
+                                                    .scale(markScale)
                                                     .alpha(if (willFade) 0.4f else 1f)
                                             ) {
                                                 val w = size.width
@@ -450,21 +539,113 @@ fun XoScreen(
                             }
                         }
                     }
+
+                    val wl = state.winLine
+                    if (wl != null && wl.size == 3) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val first = wl.first()
+                            val last = wl.last()
+                            val r1 = first / 3; val c1 = first % 3
+                            val r2 = last / 3; val c2 = last % 3
+                            val cellW = size.width / 3f
+                            val cellH = size.height / 3f
+                            val start = Offset((c1 + 0.5f) * cellW, (r1 + 0.5f) * cellH)
+                            val end = Offset((c2 + 0.5f) * cellW, (r2 + 0.5f) * cellH)
+                            drawLine(Color(0xFFA855F7).copy(alpha = 0.55f), start, end, strokeWidth = 28f, cap = StrokeCap.Round)
+                            drawLine(WarmGold, start, end, strokeWidth = 14f, cap = StrokeCap.Round)
+                            drawLine(Color.White, start, end, strokeWidth = 5f, cap = StrokeCap.Round)
+                        }
+                    }
                 }
             }
+        }
 
-            // Turn banner
-            val activeSeat = state.seats.getOrNull(state.currentTurn)
-            Text(
-                text = if (state.isInfinityMode) {
-                    "دور ${activeSeat?.name ?: ""} · القطعة الشفافة ستختفي في الحركة القادمة!"
-                } else {
-                    "دور ${activeSeat?.name ?: ""}"
-                },
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(bottom = 8.dp)
-            )
+        if (isLandscape) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    boardBox()
+                }
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 220.dp, max = 280.dp)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GameTopBar(
+                            title = GameType.XO.titleAr,
+                            rulesText = GameType.XO.rulesAr,
+                            isMuted = isMuted,
+                            onToggleMute = onToggleMute,
+                            onBack = onBack,
+                            onToggleOrientation = { activity?.toggleLandscapePortrait(true) },
+                            compact = true
+                        )
+                        scoreboard()
+                        modeButtons(true)
+                    }
+                    Text(
+                        text = if (state.isInfinityMode) {
+                            "دور ${activeSeat?.name ?: ""}\nالقطعة الشفافة ستختفي قريباً!"
+                        } else {
+                            "دور ${activeSeat?.name ?: ""}"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                GameTopBar(
+                    title = GameType.XO.titleAr,
+                    rulesText = GameType.XO.rulesAr,
+                    isMuted = isMuted,
+                    onToggleMute = onToggleMute,
+                    onBack = onBack,
+                    onToggleOrientation = { activity?.toggleLandscapePortrait(false) }
+                )
+                modeButtons(false)
+                scoreboard()
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    boardBox()
+                }
+                Text(
+                    text = if (state.isInfinityMode) {
+                        "دور ${activeSeat?.name ?: ""} · القطعة الشفافة ستختفي في الحركة القادمة!"
+                    } else {
+                        "دور ${activeSeat?.name ?: ""}"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+            }
         }
 
         if (state.roundWinner != null || state.isDraw) {

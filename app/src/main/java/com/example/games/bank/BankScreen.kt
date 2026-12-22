@@ -1,5 +1,6 @@
 package com.example.games.bank
 
+import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,24 +22,22 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.HomeWork
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -64,11 +65,15 @@ import com.example.model.DiceSkin
 import com.example.model.Difficulty
 import com.example.model.GameType
 import com.example.model.PlayerSeat
+import com.example.ui.components.ArcadeButtonPalette
+import com.example.ui.components.ArcadeLabelButton
 import com.example.ui.components.CartoonAvatar
 import com.example.ui.components.DiceMascotControlBar
 import com.example.ui.components.GameTopBar
+import com.example.ui.components.LockScreenOrientation
 import com.example.ui.components.VictoryOverlay
-import com.example.ui.theme.EmeraldWin
+import com.example.ui.components.findActivity
+import com.example.ui.components.toggleLandscapePortrait
 import com.example.ui.theme.LalezarFamily
 import com.example.ui.theme.WarmGold
 
@@ -85,6 +90,7 @@ fun BankScreen(
     viewModel: BankViewModel = viewModel()
 ) {
     BackHandler(onBack = onBack)
+    LockScreenOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
 
     LaunchedEffect(seats, difficulty) {
         viewModel.startNewGame(seats, difficulty, onWinRecorded)
@@ -92,86 +98,184 @@ fun BankScreen(
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
+    val activity = LocalContext.current.findActivity()
     val currentPlayer = state.players.getOrNull(state.currentTurn)
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+    val canManage = currentPlayer != null && !currentPlayer.seat.isCpu && !state.isMoving && !state.isRolling
+    val potBanner: @Composable (Modifier) -> Unit = { mod ->
+        Surface(
+            modifier = mod,
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFF4C1D95),
+            border = BorderStroke(1.5.dp, WarmGold.copy(alpha = 0.75f))
         ) {
-            GameTopBar(
-                title = GameType.BANK.titleAr,
-                rulesText = GameType.BANK.rulesAr,
-                isMuted = isMuted,
-                onToggleMute = onToggleMute,
-                onBack = onBack
-            )
-
-            // 8x8 Bank Board
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                BankBoardView(
-                    state = state,
-                    onTileClick = { viewModel.inspectTile(it) },
-                    onOpenManage = { viewModel.toggleManageSheet(true) }
-                )
-            }
-
-            // Action chips / Prompt quick bar if human has prompt or manage button
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(vertical = 9.dp, horizontal = 8.dp),
+                horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
-                    onClick = { viewModel.toggleManageSheet(true) },
-                    enabled = currentPlayer != null && !currentPlayer.seat.isCpu && !state.isMoving && !state.isRolling,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("bank_manage_properties_button")
-                ) {
-                    Icon(Icons.Default.HomeWork, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(
+                    text = "🅿️ الاستراحة: ${state.restStopPot}$",
+                    color = WarmGold,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 13.sp
+                )
+                if (state.doublesStreak > 0) {
                     Spacer(Modifier.width(6.dp))
-                    Text("إدارة أملاكي")
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFF9333EA),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f))
+                    ) {
+                        Text(
+                            text = "⚡ دبل ×${state.doublesStreak}",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isLandscape = maxWidth > maxHeight
+
+        if (isLandscape) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    BankBoardView(
+                        state = state,
+                        onTileClick = { viewModel.inspectTile(it) },
+                        onOpenManage = { viewModel.toggleManageSheet(true) }
+                    )
                 }
 
-                Surface(
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 240.dp, max = 300.dp)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "🅿️ صندوق الاستراحة: ${state.restStopPot}$",
-                        color = WarmGold,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GameTopBar(
+                            title = GameType.BANK.titleAr,
+                            rulesText = GameType.BANK.rulesAr,
+                            isMuted = isMuted,
+                            onToggleMute = onToggleMute,
+                            onBack = onBack,
+                            onToggleOrientation = { activity?.toggleLandscapePortrait(true) },
+                            compact = true
+                        )
+                        potBanner(Modifier.fillMaxWidth())
+                        ArcadeLabelButton(
+                            text = "إدارة أملاكي",
+                            icon = Icons.Default.HomeWork,
+                            onClick = { viewModel.toggleManageSheet(true) },
+                            enabled = canManage,
+                            palette = ArcadeButtonPalette.CYAN,
+                            fontSize = 16.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("bank_manage_properties_button")
+                        )
+                    }
+
+                    DiceMascotControlBar(
+                        message = state.eventLog,
+                        activeSeat = currentPlayer?.seat,
+                        diceValues = listOf(state.dice1, state.dice2),
+                        diceSkin = diceSkin,
+                        isRolling = state.isRolling,
+                        canRoll = state.awaitingRoll && currentPlayer?.seat?.isCpu == false && state.prompt == null,
+                        rollButtonText = "ارمي النردين",
+                        stacked = true,
+                        onRoll = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.rollDice()
+                        }
                     )
                 }
             }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GameTopBar(
+                    title = GameType.BANK.titleAr,
+                    rulesText = GameType.BANK.rulesAr,
+                    isMuted = isMuted,
+                    onToggleMute = onToggleMute,
+                    onBack = onBack,
+                    onToggleOrientation = { activity?.toggleLandscapePortrait(false) }
+                )
 
-            DiceMascotControlBar(
-                message = state.eventLog,
-                activeSeat = currentPlayer?.seat,
-                diceValues = listOf(state.dice1, state.dice2),
-                diceSkin = diceSkin,
-                isRolling = state.isRolling,
-                canRoll = state.awaitingRoll && currentPlayer?.seat?.isCpu == false && state.prompt == null,
-                rollButtonText = "ارمي النردين",
-                onRoll = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    viewModel.rollDice()
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    BankBoardView(
+                        state = state,
+                        onTileClick = { viewModel.inspectTile(it) },
+                        onOpenManage = { viewModel.toggleManageSheet(true) }
+                    )
                 }
-            )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ArcadeLabelButton(
+                        text = "إدارة أملاكي",
+                        icon = Icons.Default.HomeWork,
+                        onClick = { viewModel.toggleManageSheet(true) },
+                        enabled = canManage,
+                        palette = ArcadeButtonPalette.CYAN,
+                        fontSize = 15.sp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                        modifier = Modifier.testTag("bank_manage_properties_button")
+                    )
+                    potBanner(Modifier.weight(1f))
+                }
+
+                DiceMascotControlBar(
+                    message = state.eventLog,
+                    activeSeat = currentPlayer?.seat,
+                    diceValues = listOf(state.dice1, state.dice2),
+                    diceSkin = diceSkin,
+                    isRolling = state.isRolling,
+                    canRoll = state.awaitingRoll && currentPlayer?.seat?.isCpu == false && state.prompt == null,
+                    rollButtonText = "ارمي النردين",
+                    onRoll = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.rollDice()
+                    }
+                )
+            }
         }
 
         // Interactive decision dialogs
@@ -195,20 +299,21 @@ fun BankScreen(
                         Text("السعر: ${prompt.tile.price}$\n$extra")
                     },
                     confirmButton = {
-                        Button(
+                        ArcadeLabelButton(
+                            text = "اشتري (${prompt.tile.price}$)",
+                            emoji = "💰",
                             onClick = { viewModel.respondBuy(true) },
+                            palette = ArcadeButtonPalette.EMERALD,
                             modifier = Modifier.testTag("bank_buy_confirm")
-                        ) {
-                            Text("اشتري (${prompt.tile.price}$)")
-                        }
+                        )
                     },
                     dismissButton = {
-                        TextButton(
+                        ArcadeLabelButton(
+                            text = "لا شكراً",
                             onClick = { viewModel.respondBuy(false) },
+                            palette = ArcadeButtonPalette.CORAL,
                             modifier = Modifier.testTag("bank_buy_skip")
-                        ) {
-                            Text("لا شكراً")
-                        }
+                        )
                     }
                 )
             }
@@ -220,14 +325,19 @@ fun BankScreen(
                     title = { Text("تطوير ${prompt.tile.nameAr}", fontFamily = LalezarFamily) },
                     text = { Text("هل تريد بناء $label مقابل ${prompt.cost}$ لرفع الإيجار؟") },
                     confirmButton = {
-                        Button(onClick = { viewModel.respondBuild(true) }) {
-                            Text("ابني الآن")
-                        }
+                        ArcadeLabelButton(
+                            text = "ابني الآن",
+                            emoji = "🏗️",
+                            onClick = { viewModel.respondBuild(true) },
+                            palette = ArcadeButtonPalette.EMERALD
+                        )
                     },
                     dismissButton = {
-                        TextButton(onClick = { viewModel.respondBuild(false) }) {
-                            Text("لاحقاً")
-                        }
+                        ArcadeLabelButton(
+                            text = "لاحقاً",
+                            onClick = { viewModel.respondBuild(false) },
+                            palette = ArcadeButtonPalette.SLATE
+                        )
                     }
                 )
             }
@@ -240,14 +350,20 @@ fun BankScreen(
                         Text("مبروك! ربحت ${prompt.potCollected}$ من صندوق الاستراحة!\nاختر هديتك الإضافية:")
                     },
                     confirmButton = {
-                        Button(onClick = { viewModel.respondRestStop(chooseShield = true) }) {
-                            Text("🛡️ درع حماية إيجار")
-                        }
+                        ArcadeLabelButton(
+                            text = "درع حماية إيجار",
+                            emoji = "🛡️",
+                            onClick = { viewModel.respondRestStop(chooseShield = true) },
+                            palette = ArcadeButtonPalette.CYAN
+                        )
                     },
                     dismissButton = {
-                        OutlinedButton(onClick = { viewModel.respondRestStop(chooseShield = false) }) {
-                            Text("⚡ +80$ كاش")
-                        }
+                        ArcadeLabelButton(
+                            text = "+80$ كاش",
+                            emoji = "⚡",
+                            onClick = { viewModel.respondRestStop(chooseShield = false) },
+                            palette = ArcadeButtonPalette.GOLD
+                        )
                     }
                 )
             }
@@ -260,22 +376,23 @@ fun BankScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("وصلت جراجك! احصل على أرباح التذاكر (+50$) أو انتقل سريعاً لجراج آخر تملكه:")
                             prompt.otherGarages.forEach { dest ->
-                                Button(
+                                ArcadeLabelButton(
+                                    text = "انتقل إلى ${dest.nameAr}",
+                                    emoji = dest.icon,
                                     onClick = { viewModel.respondGaragePerk(dest.index) },
+                                    palette = ArcadeButtonPalette.CYAN,
                                     modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("${dest.icon} انتقل إلى ${dest.nameAr}")
-                                }
+                                )
                             }
                         }
                     },
                     confirmButton = {
-                        Button(
+                        ArcadeLabelButton(
+                            text = "استلم +50$ كاش",
+                            emoji = "💵",
                             onClick = { viewModel.respondGaragePerk(null) },
-                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldWin)
-                        ) {
-                            Text("استلم +50$ كاش")
-                        }
+                            palette = ArcadeButtonPalette.EMERALD
+                        )
                     }
                 )
             }
@@ -284,32 +401,37 @@ fun BankScreen(
                 AlertDialog(
                     onDismissRequest = {},
                     title = { Text("🔒 أنت في السجن", fontFamily = LalezarFamily) },
-                    text = { Text("اختر طريقة الخروج من السجن:") },
-                    confirmButton = {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("اختر طريقة الخروج من السجن:")
                             if (prompt.hasFreeCard) {
-                                Button(
+                                ArcadeLabelButton(
+                                    text = "استخدم بطاقة الإفراج",
+                                    emoji = "🗝️",
                                     onClick = { viewModel.respondJail("CARD") },
+                                    palette = ArcadeButtonPalette.EMERALD,
                                     modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("🗝️ استخدم بطاقة الإفراج")
-                                }
+                                )
                             }
                             if ((currentPlayer?.cash ?: 0) >= prompt.bailCost) {
-                                Button(
+                                ArcadeLabelButton(
+                                    text = "ادفع كفالة ${prompt.bailCost}$",
+                                    emoji = "💸",
                                     onClick = { viewModel.respondJail("BAIL") },
+                                    palette = ArcadeButtonPalette.GOLD,
                                     modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("ادفع كفالة ${prompt.bailCost}$")
-                                }
-                            }
-                            OutlinedButton(
-                                onClick = { viewModel.respondJail("ROLL") },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("🎲 حاول تجيب دبل")
+                                )
                             }
                         }
+                    },
+                    confirmButton = {
+                        ArcadeLabelButton(
+                            text = "حاول تجيب دبل",
+                            emoji = "🎲",
+                            onClick = { viewModel.respondJail("ROLL") },
+                            palette = ArcadeButtonPalette.PURPLE,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 )
             }
@@ -437,36 +559,84 @@ fun BankScreen(
                                                 Text(tag, style = MaterialTheme.typography.bodyMedium)
                                             }
                                         }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             if (tile.kind == TileKind.CITY && canBuild) {
-                                                Button(
+                                                ArcadeLabelButton(
+                                                    text = if (lv == 4) "🏨 ${tile.buildCost}$" else "+🏠 ${tile.buildCost}$",
                                                     onClick = { viewModel.buildHouseOnTile(idx) },
-                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                                ) {
-                                                    Text(if (lv == 4) "🏨 ${tile.buildCost}$" else "+🏠 ${tile.buildCost}$", fontSize = 12.sp)
-                                                }
+                                                    palette = ArcadeButtonPalette.EMERALD,
+                                                    fontSize = 12.sp,
+                                                    useDisplayFont = false,
+                                                    lipHeight = 3.dp,
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                                )
                                             }
                                             if (lv > 0) {
-                                                OutlinedButton(
+                                                ArcadeLabelButton(
+                                                    text = "بيع",
                                                     onClick = { viewModel.sellHouseOnTile(idx) },
-                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                                ) {
-                                                    Text("بيع", fontSize = 12.sp)
-                                                }
+                                                    palette = ArcadeButtonPalette.CORAL,
+                                                    fontSize = 12.sp,
+                                                    useDisplayFont = false,
+                                                    lipHeight = 3.dp,
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                                )
                                             } else {
-                                                OutlinedButton(
+                                                ArcadeLabelButton(
+                                                    text = if (isMort) "فك ${tile.unmortgageCost}$" else "رهن +${tile.mortgageValue}$",
                                                     onClick = { viewModel.toggleMortgage(idx) },
                                                     enabled = !isMort || currentPlayer.cash >= tile.unmortgageCost,
-                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                                ) {
-                                                    Text(if (isMort) "فك ${tile.unmortgageCost}$" else "رهن +${tile.mortgageValue}$", fontSize = 12.sp)
-                                                }
+                                                    palette = if (isMort) ArcadeButtonPalette.GOLD else ArcadeButtonPalette.PINK,
+                                                    fontSize = 12.sp,
+                                                    useDisplayFont = false,
+                                                    lipHeight = 3.dp,
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                                )
                                             }
                                         }
                                     }
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Drawn Luck/Chance Card Reveal Overlay
+        state.lastDrawnCard?.let { card ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x99000000)),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color(0xFFFFF8E1),
+                    border = BorderStroke(3.dp, WarmGold),
+                    shadowElevation = 16.dp,
+                    modifier = Modifier.padding(28.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(text = "🃏", fontSize = 48.sp)
+                        Text(
+                            text = "بطاقة حظ وفرصة!",
+                            fontFamily = LalezarFamily,
+                            fontSize = 24.sp,
+                            color = Color(0xFF7C2D12)
+                        )
+                        Text(
+                            text = card.titleAr,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF1E293B),
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
             }
@@ -497,8 +667,8 @@ private fun BankBoardView(
                 .aspectRatio(1f)
                 .fillMaxSize()
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF3E2712))
-                .border(4.dp, Color(0xFFB47B38), RoundedCornerShape(16.dp))
+                .background(Color(0xFF2E1065))
+                .border(4.dp, Color(0xFFA855F7), RoundedCornerShape(16.dp))
                 .padding(4.dp)
         ) {
             val boardSize = maxWidth
@@ -510,7 +680,10 @@ private fun BankBoardView(
                 val owner = state.owners[tile.index]
                 val level = state.levels[tile.index]
                 val isMortgaged = state.mortgaged[tile.index]
-                val borderColor = owner?.let { state.players[it].seat.color } ?: Color(0x55000000)
+                val hasMonopoly = owner != null && tile.colorGroup != null &&
+                    BANK_TILES.filter { it.colorGroup == tile.colorGroup }
+                        .all { state.owners[it.index] == owner }
+                val borderColor = owner?.let { state.players[it].seat.color } ?: Color(0x552E1065)
 
                 Box(
                     modifier = Modifier
@@ -520,15 +693,15 @@ private fun BankBoardView(
                         .clip(RoundedCornerShape(4.dp))
                         .background(
                             when {
-                                tile.kind == TileKind.REST_STOP -> Color(0xFFDCFCE7)
+                                tile.kind == TileKind.REST_STOP -> Color(0xFFEDE9FE)
                                 tile.kind == TileKind.GARAGE -> Color(0xFFE0F2FE)
                                 isMortgaged -> Color(0xFFCBD5E1)
-                                else -> Color(0xFFFFF8E6)
+                                else -> Color(0xFFFDF8FF)
                             }
                         )
                         .border(
                             width = if (owner != null) 2.5.dp else 0.7.dp,
-                            color = borderColor,
+                            color = if (hasMonopoly) WarmGold else borderColor,
                             shape = RoundedCornerShape(4.dp)
                         )
                         .clickable { onTileClick(tile) }
@@ -542,9 +715,20 @@ private fun BankBoardView(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(cellSize * 0.24f)
-                                    .background(tile.colorGroup.color)
-                            )
+                                    .height(cellSize * 0.25f)
+                                    .background(tile.colorGroup.color),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (hasMonopoly) {
+                                    Text(
+                                        text = "★",
+                                        color = WarmGold,
+                                        fontSize = (cellSize.value * 0.2f).coerceIn(7f, 11f).sp,
+                                        fontWeight = FontWeight.Bold,
+                                        lineHeight = (cellSize.value * 0.22f).sp
+                                    )
+                                }
+                            }
                         } else if (tile.icon.isNotEmpty()) {
                             Text(
                                 text = tile.icon,
@@ -571,11 +755,18 @@ private fun BankBoardView(
                                 fontSize = (cellSize.value * 0.17f).sp,
                                 lineHeight = (cellSize.value * 0.18f).sp
                             )
+                        } else if (tile.kind == TileKind.REST_STOP) {
+                            Text(
+                                text = "${state.restStopPot}$",
+                                fontSize = (cellSize.value * 0.16f).coerceIn(6f, 9f).sp,
+                                color = Color(0xFF15803D),
+                                fontWeight = FontWeight.Bold
+                            )
                         } else if (tile.isOwnable) {
                             Text(
                                 text = if (isMortgaged) "مرهون" else "${tile.price}$",
                                 fontSize = (cellSize.value * 0.16f).coerceIn(6f, 9f).sp,
-                                color = Color(0xFF475569),
+                                color = if (isMortgaged) Color(0xFF991B1B) else Color(0xFF475569),
                                 fontWeight = FontWeight.Bold
                             )
                         } else {
@@ -594,9 +785,10 @@ private fun BankBoardView(
                     .clip(RoundedCornerShape(12.dp))
                     .background(
                         Brush.linearGradient(
-                            listOf(Color(0xFF0F766E), Color(0xFF1E3A8A))
+                            listOf(Color(0xFF4C1D95), Color(0xFF7E22CE), Color(0xFF1E1B4B))
                         )
                     )
+                    .border(1.5.dp, Color(0x66C084FC), RoundedCornerShape(12.dp))
                     .clickable { onOpenManage() }
                     .padding(8.dp)
             ) {
@@ -613,16 +805,18 @@ private fun BankBoardView(
                             color = WarmGold
                         )
 
+                        val maxCash = state.players.filter { !it.isBankrupt }.maxOfOrNull { it.cash } ?: 0
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             state.players.forEachIndexed { idx, p ->
                                 val active = idx == state.currentTurn
+                                val isLeader = !p.isBankrupt && p.cash == maxCash && state.players.count { !it.isBankrupt } > 1
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = if (active) Color(0x44FFFFFF) else Color(0x22000000),
-                                    border = if (active) BorderStroke(1.dp, WarmGold) else null,
+                                    color = if (active) Color(0x44FFFFFF) else Color(0x26000000),
+                                    border = if (active) BorderStroke(1.2.dp, WarmGold) else null,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .alpha(if (p.isBankrupt) 0.35f else 1f)
@@ -642,7 +836,7 @@ private fun BankBoardView(
                                                 size = 20.dp
                                             )
                                             Text(
-                                                text = p.seat.name +
+                                                text = (if (isLeader) "👑 " else "") + p.seat.name +
                                                     (if (p.hasRentShield) " 🛡️" else "") +
                                                     (if (p.jailTurns > 0) " 🔒" else ""),
                                                 color = Color.White,
@@ -650,11 +844,12 @@ private fun BankBoardView(
                                                 maxLines = 1
                                             )
                                         }
+                                        val ownedCount = state.owners.count { it == idx }
                                         Text(
-                                            text = if (p.isBankrupt) "مفلس" else "${p.cash}$",
+                                            text = if (p.isBankrupt) "مفلس" else "${p.cash}$ · 🏠$ownedCount",
                                             color = WarmGold,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp
+                                            fontSize = 11.sp
                                         )
                                     }
                                 }
@@ -682,16 +877,31 @@ private fun BankBoardView(
                     val (r, c) = tileGridPos(p.position)
                     val (ox, oy) = offsets[idx % offsets.size]
                     val tokenSize = cellSize * 0.48f
-                    CartoonAvatar(
-                        avatar = p.seat.avatar,
-                        color = p.seat.color,
-                        size = tokenSize,
-                        isActive = idx == state.currentTurn,
-                        modifier = Modifier.offset(
-                            x = cellSize * c + cellSize * ox - tokenSize / 2,
-                            y = cellSize * r + cellSize * oy - tokenSize / 2
+                    val isActive = idx == state.currentTurn
+                    Box(
+                        modifier = Modifier
+                            .offset(
+                                x = cellSize * c + cellSize * ox - tokenSize / 2,
+                                y = cellSize * r + cellSize * oy - tokenSize / 2
+                            )
+                            .size(tokenSize)
+                            .then(
+                                if (isActive) {
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.45f))
+                                        .border(1.5.dp, WarmGold, CircleShape)
+                                } else Modifier
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CartoonAvatar(
+                            avatar = p.seat.avatar,
+                            color = p.seat.color,
+                            size = tokenSize * 0.92f,
+                            isActive = isActive
                         )
-                    )
+                    }
                 }
             }
         }

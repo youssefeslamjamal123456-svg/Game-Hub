@@ -1,5 +1,6 @@
 package com.example.games.snakes
 
+import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,12 +10,16 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -32,6 +37,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -50,7 +56,10 @@ import com.example.model.PlayerSeat
 import com.example.ui.components.CartoonAvatar
 import com.example.ui.components.DiceMascotControlBar
 import com.example.ui.components.GameTopBar
+import com.example.ui.components.LockScreenOrientation
 import com.example.ui.components.VictoryOverlay
+import com.example.ui.components.findActivity
+import com.example.ui.components.toggleLandscapePortrait
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -296,6 +305,7 @@ fun SnakesScreen(
     viewModel: SnakesViewModel = viewModel()
 ) {
     BackHandler(onBack = onBack)
+    LockScreenOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
 
     LaunchedEffect(seats, difficulty) {
         viewModel.startNewGame(seats, difficulty, onWinRecorded)
@@ -303,23 +313,49 @@ fun SnakesScreen(
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
+    val activity = LocalContext.current.findActivity()
+    val maxPos = state.positions.maxOrNull() ?: 0
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            GameTopBar(
-                title = GameType.SNAKES.titleAr,
-                rulesText = GameType.SNAKES.rulesAr,
-                isMuted = isMuted,
-                onToggleMute = onToggleMute,
-                onBack = onBack
-            )
-
-            // Player progress pills
+    val progressPills: @Composable (Boolean) -> Unit = { stacked ->
+        if (stacked) {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                state.seats.forEachIndexed { idx, seat ->
+                    val pos = state.positions.getOrNull(idx) ?: 0
+                    val hasShield = state.shields.getOrNull(idx) == true
+                    val isLeader = pos > 0 && pos == maxPos && state.seats.size > 1
+                    val isActive = idx == state.currentTurn
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isActive) seat.color.copy(alpha = 0.28f)
+                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                        border = if (isActive) {
+                            androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFFACC15))
+                        } else null
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                CartoonAvatar(avatar = seat.avatar, color = seat.color, size = 22.dp)
+                                Text(seat.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                            Text(
+                                text = (if (isLeader) "👑 " else "") + (if (hasShield) "🛡️ " else "") + "$pos",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = seat.color
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -327,13 +363,15 @@ fun SnakesScreen(
                 state.seats.forEachIndexed { idx, seat ->
                     val pos = state.positions.getOrNull(idx) ?: 0
                     val hasShield = state.shields.getOrNull(idx) == true
+                    val isLeader = pos > 0 && pos == maxPos && state.seats.size > 1
+                    val isActive = idx == state.currentTurn
                     Surface(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
-                        color = if (idx == state.currentTurn) seat.color.copy(alpha = 0.25f)
-                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
-                        border = if (idx == state.currentTurn) {
-                            androidx.compose.foundation.BorderStroke(1.5.dp, seat.color)
+                        color = if (isActive) seat.color.copy(alpha = 0.28f)
+                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.68f),
+                        border = if (isActive) {
+                            androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFFACC15))
                         } else null
                     ) {
                         Row(
@@ -343,7 +381,7 @@ fun SnakesScreen(
                         ) {
                             CartoonAvatar(avatar = seat.avatar, color = seat.color, size = 20.dp)
                             Text(
-                                text = (if (hasShield) "🛡️" else "") + "$pos",
+                                text = (if (isLeader) "👑" else "") + (if (hasShield) "🛡️" else "") + "$pos",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
                                 color = seat.color
@@ -352,28 +390,102 @@ fun SnakesScreen(
                     }
                 }
             }
+        }
+    }
 
-            Box(
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isLandscape = maxWidth > maxHeight
+
+        if (isLandscape) {
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                SnakesBoardView(state = state)
-            }
-
-            DiceMascotControlBar(
-                message = state.message,
-                activeSeat = state.seats.getOrNull(state.currentTurn),
-                diceValues = listOf(state.diceValue),
-                diceSkin = diceSkin,
-                isRolling = state.isRolling,
-                canRoll = state.awaitingRoll && state.seats.getOrNull(state.currentTurn)?.isCpu == false,
-                onRoll = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    viewModel.rollDice()
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    SnakesBoardView(state = state)
                 }
-            )
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 240.dp, max = 300.dp)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GameTopBar(
+                            title = GameType.SNAKES.titleAr,
+                            rulesText = GameType.SNAKES.rulesAr,
+                            isMuted = isMuted,
+                            onToggleMute = onToggleMute,
+                            onBack = onBack,
+                            onToggleOrientation = { activity?.toggleLandscapePortrait(true) },
+                            compact = true
+                        )
+                        progressPills(true)
+                    }
+                    DiceMascotControlBar(
+                        message = state.message,
+                        activeSeat = state.seats.getOrNull(state.currentTurn),
+                        diceValues = listOf(state.diceValue),
+                        diceSkin = diceSkin,
+                        isRolling = state.isRolling,
+                        stacked = true,
+                        canRoll = state.awaitingRoll && state.seats.getOrNull(state.currentTurn)?.isCpu == false,
+                        onRoll = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.rollDice()
+                        }
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GameTopBar(
+                    title = GameType.SNAKES.titleAr,
+                    rulesText = GameType.SNAKES.rulesAr,
+                    isMuted = isMuted,
+                    onToggleMute = onToggleMute,
+                    onBack = onBack,
+                    onToggleOrientation = { activity?.toggleLandscapePortrait(false) }
+                )
+
+                progressPills(false)
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    SnakesBoardView(state = state)
+                }
+
+                DiceMascotControlBar(
+                    message = state.message,
+                    activeSeat = state.seats.getOrNull(state.currentTurn),
+                    diceValues = listOf(state.diceValue),
+                    diceSkin = diceSkin,
+                    isRolling = state.isRolling,
+                    canRoll = state.awaitingRoll && state.seats.getOrNull(state.currentTurn)?.isCpu == false,
+                    onRoll = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.rollDice()
+                    }
+                )
+            }
         }
 
         state.winnerIndex?.let { wIdx ->
@@ -395,7 +507,7 @@ private fun SnakesBoardView(state: SnakesUiState) {
                 .aspectRatio(1f)
                 .fillMaxSize()
                 .clip(RoundedCornerShape(16.dp))
-                .border(6.dp, Color(0xFFA0692F), RoundedCornerShape(16.dp))
+                .border(6.dp, Color(0xFF6D28D9), RoundedCornerShape(16.dp))
         ) {
             val boardSize = maxWidth
             val cell = boardSize / 10f
@@ -406,12 +518,12 @@ private fun SnakesBoardView(state: SnakesUiState) {
                     val n = if (r % 2 == 1) r * 10 + (10 - c) else r * 10 + c + 1
                     val visualRow = 9 - r
                     val bg = when {
-                        n == 1 -> Color(0xFFFFD45A)
-                        n == 100 -> Color(0xFF7BD88F)
-                        n in BOOST_TILES -> Color(0xFFBAE6FD)
-                        n in SHIELD_TILES -> Color(0xFFE9D5FF)
-                        (r + c) % 2 == 1 -> Color(0xFF9FD9C3)
-                        else -> Color(0xFFFFF3CF)
+                        n == 1 -> Color(0xFFFDE047)
+                        n == 100 -> Color(0xFF4ADE80)
+                        n in BOOST_TILES -> Color(0xFF7DD3FC)
+                        n in SHIELD_TILES -> Color(0xFFD8B4FE)
+                        (r + c) % 2 == 1 -> Color(0xFFC4B5FD)
+                        else -> Color(0xFFF5F3FF)
                     }
                     Box(
                         modifier = Modifier

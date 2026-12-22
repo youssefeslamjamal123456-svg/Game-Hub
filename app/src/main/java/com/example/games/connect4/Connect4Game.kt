@@ -1,5 +1,6 @@
 package com.example.games.connect4
 
+import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -7,14 +8,21 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,12 +38,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -44,9 +55,14 @@ import com.example.audio.SoundEngine
 import com.example.model.Difficulty
 import com.example.model.GameType
 import com.example.model.PlayerSeat
+import com.example.ui.components.ArcadeButtonPalette
+import com.example.ui.components.ArcadeLabelButton
 import com.example.ui.components.CartoonAvatar
 import com.example.ui.components.GameTopBar
+import com.example.ui.components.LockScreenOrientation
 import com.example.ui.components.VictoryOverlay
+import com.example.ui.components.findActivity
+import com.example.ui.components.toggleLandscapePortrait
 import com.example.ui.theme.NeonMagenta
 import com.example.ui.theme.WarmGold
 import kotlinx.coroutines.delay
@@ -65,6 +81,7 @@ data class Connect4UiState(
     val grid: List<List<Int>> = List(ROWS) { List(COLS) { -1 } }, // -1 empty, 0 or 1
     val currentTurn: Int = 0,
     val scores: List<Int> = listOf(0, 0, 0),
+    val lastMove: Pair<Int, Int>? = null,
     val winCells: Set<Pair<Int, Int>> = emptySet(),
     val winnerIndex: Int? = null,
     val isDraw: Boolean = false,
@@ -96,6 +113,12 @@ class Connect4ViewModel : ViewModel() {
         applyDrop(gameToken, col)
     }
 
+    fun resetScores() {
+        gameToken++
+        _uiState.update { Connect4UiState(seats = it.seats) }
+        scheduleCpuIfNeeded(gameToken)
+    }
+
     fun nextRound() {
         val s = _uiState.value
         val nextRound = s.roundNumber + 1
@@ -103,6 +126,7 @@ class Connect4ViewModel : ViewModel() {
             it.copy(
                 grid = List(ROWS) { List(COLS) { -1 } },
                 currentTurn = nextRound % 2,
+                lastMove = null,
                 winCells = emptySet(),
                 winnerIndex = null,
                 isDraw = false,
@@ -131,6 +155,7 @@ class Connect4ViewModel : ViewModel() {
             _uiState.update {
                 it.copy(
                     grid = newGrid,
+                    lastMove = row to col,
                     scores = sc,
                     winCells = winSet,
                     winnerIndex = s.currentTurn
@@ -143,11 +168,11 @@ class Connect4ViewModel : ViewModel() {
             val sc = s.scores.toMutableList()
             sc[2]++
             SoundEngine.playAlert()
-            _uiState.update { it.copy(grid = newGrid, scores = sc, isDraw = true) }
+            _uiState.update { it.copy(grid = newGrid, lastMove = row to col, scores = sc, isDraw = true) }
             return
         }
 
-        _uiState.update { it.copy(grid = newGrid, currentTurn = it.currentTurn xor 1) }
+        _uiState.update { it.copy(grid = newGrid, lastMove = row to col, currentTurn = it.currentTurn xor 1) }
         scheduleCpuIfNeeded(token)
     }
 
@@ -313,6 +338,7 @@ fun Connect4Screen(
     viewModel: Connect4ViewModel = viewModel()
 ) {
     BackHandler(onBack = onBack)
+    LockScreenOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
 
     LaunchedEffect(seats, difficulty) {
         viewModel.startNewGame(seats, difficulty, onWinRecorded)
@@ -320,31 +346,144 @@ fun Connect4Screen(
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
+    val activity = LocalContext.current.findActivity()
     val p0Color = NeonMagenta
     val p1Color = WarmGold
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            GameTopBar(
-                title = GameType.CONNECT4.titleAr,
-                rulesText = GameType.CONNECT4.rulesAr,
-                isMuted = isMuted,
-                onToggleMute = onToggleMute,
-                onBack = onBack
-            )
-
-            // Scoreboard
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+    val boardContent: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Box(
+                modifier = Modifier
+                    .aspectRatio(7f / 6f)
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xFF6D28D9), Color(0xFF4C1D95), Color(0xFF2E1065))
+                        )
+                    )
+                    .border(4.dp, Color(0xFFC084FC), RoundedCornerShape(18.dp))
+                    .padding(6.dp)
             ) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    for (c in 0 until COLS) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.dropInColumn(c)
+                                }
+                                .testTag("connect4_col_$c"),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            for (r in 0 until ROWS) {
+                                val cell = state.grid[r][c]
+                                val isWin = (r to c) in state.winCells
+                                val isLast = state.lastMove == (r to c)
+                                Canvas(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                ) {
+                                    val rad = size.minDimension * 0.44f
+                                    val discColor = when (cell) {
+                                        0 -> p0Color
+                                        1 -> p1Color
+                                        else -> Color(0xFF14072B)
+                                    }
+                                    drawCircle(discColor, radius = rad, center = center)
+                                    if (cell >= 0) {
+                                        drawCircle(
+                                            Color.White.copy(alpha = 0.28f),
+                                            radius = rad * 0.65f,
+                                            center = Offset(center.x - rad * 0.14f, center.y - rad * 0.14f)
+                                        )
+                                    }
+                                    if (isLast && !isWin) {
+                                        drawCircle(
+                                            Color.White.copy(alpha = 0.92f),
+                                            radius = rad * 0.92f,
+                                            center = center,
+                                            style = Stroke(width = 4.5f)
+                                        )
+                                        drawCircle(
+                                            Color.White,
+                                            radius = rad * 0.18f,
+                                            center = center
+                                        )
+                                    }
+                                    if (isWin) {
+                                        drawCircle(
+                                            WarmGold,
+                                            radius = rad * 1.02f,
+                                            center = center,
+                                            style = Stroke(width = 7f)
+                                        )
+                                        drawCircle(
+                                            Color.White,
+                                            radius = rad * 0.85f,
+                                            center = center,
+                                            style = Stroke(width = 3.5f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val scoreboard: @Composable (Boolean) -> Unit = { stacked ->
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+            border = androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+        ) {
+            val p0 = state.seats.getOrNull(0)
+            val p1 = state.seats.getOrNull(1)
+            if (stacked) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    if (p0 != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                CartoonAvatar(p0.avatar, p0Color, size = 26.dp, isActive = state.currentTurn == 0)
+                                Text(p0.name, fontWeight = FontWeight.Bold, color = p0Color)
+                            }
+                            Text("${state.scores[0]}", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = p0Color)
+                        }
+                    }
+                    if (p1 != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                CartoonAvatar(p1.avatar, p1Color, size = 26.dp, isActive = state.currentTurn == 1)
+                                Text(p1.name, fontWeight = FontWeight.Bold, color = p1Color)
+                            }
+                            Text("${state.scores[1]}", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = p1Color)
+                        }
+                    }
+                    Text("تعادل: ${state.scores[2]}", style = MaterialTheme.typography.bodyMedium)
+                }
+            } else {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -352,8 +491,6 @@ fun Connect4Screen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val p0 = state.seats.getOrNull(0)
-                    val p1 = state.seats.getOrNull(1)
                     if (p0 != null) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             CartoonAvatar(p0.avatar, p0Color, size = 28.dp, isActive = state.currentTurn == 0)
@@ -369,89 +506,118 @@ fun Connect4Screen(
                     }
                 }
             }
+        }
+    }
 
-            // 7x6 Connect 4 Board
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isLandscape = maxWidth > maxHeight
+        val active = state.seats.getOrNull(state.currentTurn)
+
+        if (isLandscape) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1.35f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    boardContent()
+                }
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 220.dp, max = 280.dp)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GameTopBar(
+                            title = GameType.CONNECT4.titleAr,
+                            rulesText = GameType.CONNECT4.rulesAr,
+                            isMuted = isMuted,
+                            onToggleMute = onToggleMute,
+                            onBack = onBack,
+                            onToggleOrientation = { activity?.toggleLandscapePortrait(true) },
+                            compact = true
+                        )
+                        scoreboard(true)
+                        ArcadeLabelButton(
+                            text = "تصفير النتيجة",
+                            icon = Icons.Default.Refresh,
+                            onClick = { viewModel.resetScores() },
+                            palette = ArcadeButtonPalette.CORAL,
+                            fontSize = 15.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("connect4_reset_scores_button")
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "دور ${active?.name ?: ""}\nاضغط على العمود لإسقاط القرص",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                GameTopBar(
+                    title = GameType.CONNECT4.titleAr,
+                    rulesText = GameType.CONNECT4.rulesAr,
+                    isMuted = isMuted,
+                    onToggleMute = onToggleMute,
+                    onBack = onBack,
+                    onToggleOrientation = { activity?.toggleLandscapePortrait(false) }
+                )
+
+                scoreboard(false)
+
+                ArcadeLabelButton(
+                    text = "تصفير النتيجة",
+                    icon = Icons.Default.Refresh,
+                    onClick = { viewModel.resetScores() },
+                    palette = ArcadeButtonPalette.CORAL,
+                    fontSize = 14.sp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("connect4_reset_scores_button")
+                )
+
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .aspectRatio(7f / 6f)
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color(0xFF2563EB), Color(0xFF1D4ED8))
-                                )
-                            )
-                            .border(4.dp, Color(0xFF60A5FA), RoundedCornerShape(18.dp))
-                            .padding(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            for (c in 0 until COLS) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clickable {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            viewModel.dropInColumn(c)
-                                        }
-                                        .testTag("connect4_col_$c"),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    for (r in 0 until ROWS) {
-                                        val cell = state.grid[r][c]
-                                        val isWin = (r to c) in state.winCells
-                                        Canvas(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxWidth()
-                                        ) {
-                                            val rad = size.minDimension * 0.44f
-                                            val discColor = when (cell) {
-                                                0 -> p0Color
-                                                1 -> p1Color
-                                                else -> Color(0xFF0F172A)
-                                            }
-                                            drawCircle(discColor, radius = rad, center = center)
-                                            if (cell >= 0) {
-                                                drawCircle(
-                                                    Color.White.copy(alpha = 0.28f),
-                                                    radius = rad * 0.65f,
-                                                    center = Offset(center.x - rad * 0.14f, center.y - rad * 0.14f)
-                                                )
-                                            }
-                                            if (isWin) {
-                                                drawCircle(
-                                                    Color.White,
-                                                    radius = rad,
-                                                    center = center,
-                                                    style = Stroke(width = 6f)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    boardContent()
                 }
-            }
 
-            val active = state.seats.getOrNull(state.currentTurn)
-            Text(
-                text = "دور ${active?.name ?: ""} — اضغط على العمود لإسقاط القرص",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(bottom = 8.dp)
-            )
+                Text(
+                    text = "دور ${active?.name ?: ""} — اضغط على العمود لإسقاط القرص",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+            }
         }
 
         if (state.winnerIndex != null || state.isDraw) {

@@ -48,6 +48,7 @@ data class BankUiState(
     val doublesStreak: Int = 0,
     val eventLog: String = "ابدأ بـ 1800$! ارمِ النردين واجمع المدن والجراجات.",
     val prompt: BankPrompt? = null,
+    val lastDrawnCard: BankCard? = null,
     val inspectedTile: BankTile? = null,
     val showManageSheet: Boolean = false,
     val winnerIndex: Int? = null,
@@ -620,9 +621,16 @@ class BankViewModel : ViewModel() {
     private suspend fun applyCard(token: Int, card: BankCard, wasDoubles: Boolean) {
         val turn = _uiState.value.currentTurn
         val player = _uiState.value.players[turn]
-        _uiState.update { it.copy(eventLog = "🃏 ${player.seat.name}: ${card.titleAr}") }
-        delay(550L)
+        _uiState.update {
+            it.copy(
+                eventLog = "🃏 ${player.seat.name}: ${card.titleAr}",
+                lastDrawnCard = card
+            )
+        }
+        SoundEngine.playBuild()
+        delay(1250L)
         if (token != gameToken) return
+        _uiState.update { it.copy(lastDrawnCard = null) }
 
         when (val eff = card.effect) {
             is CardEffect.Cash -> {
@@ -919,19 +927,17 @@ class BankViewModel : ViewModel() {
 
     private fun cpuManageProperties(playerIdx: Int) {
         if (difficulty == Difficulty.EASY) return
-        val s = _uiState.value
-        var cash = s.players[playerIdx].cash
         // Unmortgage if plenty of cash
         for (i in BANK_TILES.indices) {
+            val s = _uiState.value
+            val cash = s.players.getOrNull(playerIdx)?.cash ?: return
             if (s.owners[i] == playerIdx && s.mortgaged[i]) {
                 val cost = BANK_TILES[i].unmortgageCost
                 if (cash - cost >= 350) {
-                    cash -= cost
                     _uiState.update { st ->
                         val list = st.players.toMutableList()
-                        list[playerIdx] = list[playerIdx].copy(cash = cash)
+                        list[playerIdx] = list[playerIdx].copy(cash = list[playerIdx].cash - cost)
                         val mort = st.mortgaged.toMutableList()
-                        mort[playerIdx] = mort[playerIdx]
                         mort[i] = false
                         st.copy(players = list, mortgaged = mort)
                     }
